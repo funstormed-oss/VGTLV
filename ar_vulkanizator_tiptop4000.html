@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>AR Vulkanizator Ultimate – TipTop 4000</title>
+<style>
+body { margin:0; overflow:hidden; font-family: monospace; background:black; }
+video, canvas { position: fixed; inset:0; width:100vw; height:100vh; object-fit:cover; }
+#ui { position: fixed; top:10px; left:50%; transform:translateX(-50%); color:#0f0; z-index:10;
+      background:rgba(0,0,0,0.5); padding:6px 12px; border-radius:8px; }
+#step { position: fixed; bottom:10px; left:50%; transform:translateX(-50%);
+       color:#ff0; background:rgba(0,0,0,0.5); padding:6px 12px; border-radius:8px; }
+</style>
+</head>
+<body>
+
+<div id="ui">🧰 Score: <b id="score">0</b></div>
+<div id="step">Стъпка: Цепене на платна</div>
+<video id="camera" autoplay playsinline muted></video>
+<canvas id="canvas"></canvas>
+
+<script async src="https://docs.opencv.org/4.x/opencv.js" onload="onOpenCvReady();"></script>
+
+<script>
+let video=document.getElementById("camera");
+let canvas=document.getElementById("canvas");
+let ctx=canvas.getContext("2d");
+let scoreEl=document.getElementById("score");
+let stepEl=document.getElementById("step");
+
+canvas.width=window.innerWidth;
+canvas.height=window.innerHeight;
+
+let score=0;
+let holding=false;
+let tires=[];
+let particles=[];
+
+canvas.addEventListener("touchstart",()=>holding=true);
+canvas.addEventListener("touchend",()=>holding=false);
+
+navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}})
+.then(stream=>video.srcObject=stream);
+
+function spawnParticle(x,y){
+  particles.push({x,y,vx:(Math.random()-0.5)*4,vy:(Math.random()-0.5)*4,life:30});
+}
+function updateParticles(){
+  particles.forEach(p=>{
+    p.x+=p.vx; p.y+=p.vy; p.life--;
+    ctx.fillStyle="orange";
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,4,0,Math.PI*2);
+    ctx.fill();
+  });
+  particles=particles.filter(p=>p.life>0);
+}
+
+function resetTire(t){
+  t.platna.forEach(p=>{
+    p.step=0;
+    p.progress=0;
+  });
+}
+
+function onOpenCvReady(){
+  let cap=new cv.VideoCapture(video);
+  let src=new cv.Mat(video.videoHeight,video.videoWidth,cv.CV_8UC4);
+  let gray=new cv.Mat();
+  let circlesMat=new cv.Mat();
+
+  function processFrame(){
+    cap.read(src);
+    cv.cvtColor(src,gray,cv.COLOR_RGBA2GRAY);
+    cv.medianBlur(gray,gray,5);
+    cv.HoughCircles(gray,circlesMat,cv.HOUGH_GRADIENT,1,100,100,30,30,200);
+
+    tires=[];
+    if(circlesMat.cols>0){
+      for(let i=0;i<circlesMat.cols;i++){
+        let x=circlesMat.data32F[i*3];
+        let y=circlesMat.data32F[i*3+1];
+        let r=circlesMat.data32F[i*3+2];
+        let platna=[{step:0,progress:0},{step:0,progress:0},{step:0,progress:0}];
+        tires.push({x,y,r,platna});
+      }
+    }
+    drawAR();
+    requestAnimationFrame(processFrame);
+  }
+  processFrame();
+}
+
+function drawAR(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(video,0,0,canvas.width,canvas.height);
+
+  ctx.fillStyle="rgba(0,0,0,0.2)";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  let stepText="";
+
+  tires.forEach(t=>{
+    let tx=t.x/video.videoWidth*canvas.width;
+    let ty=t.y/video.videoHeight*canvas.height;
+    let tr=t.r/video.videoWidth*canvas.width;
+
+    ctx.beginPath();
+    ctx.arc(tx,ty,tr,0,Math.PI*2);
+    ctx.strokeStyle="red";
+    ctx.lineWidth=4;
+    ctx.shadowColor="black";
+    ctx.shadowBlur=15;
+    ctx.stroke();
+
+    t.platna.forEach((p,index)=>{
+      let platOffset=(index-1)*tr*0.7;
+
+      if(holding){
+        let dx=tx-canvas.width/2;
+        let dy=(ty+platOffset)-canvas.height/2;
+        if(Math.sqrt(dx*dx+dy*dy)<tr*0.6){
+          spawnParticle(tx,ty+platOffset);
+          if(p.step<4) p.progress+=1;
+          if(p.progress>=50){ p.step+=1; p.progress=0; }
+          if(p.step==4){
+            score+=5;
+            scoreEl.textContent=score;
+            resetTire(t);
+            if(navigator.vibrate) navigator.vibrate(150);
+          }
+        }
+      }
+
+      ctx.fillStyle="lime";
+      ctx.fillRect(tx-40,ty+platOffset+tr+10,p.progress,8);
+
+      if(p.step==0) stepText=`Гума ${tires.indexOf(t)+1} - Платно ${index+1}: Цепене с нож`;
+      else if(p.step==1) stepText=`Гума ${tires.indexOf(t)+1} - Платно ${index+1}: Шлайфане с шкурка`;
+      else if(p.step==2) stepText=`Гума ${tires.indexOf(t)+1} - Платно ${index+1}: TipTop 4000 (1)`;
+      else if(p.step==3) stepText=`Гума ${tires.indexOf(t)+1} - Платно ${index+1}: TipTop 4000 (2)`;
+      else if(p.step==4) stepText=`Гума ${tires.indexOf(t)+1} - Платно ${index+1}: Затваряне`;
+    });
+  });
+
+  stepEl.textContent=stepText;
+  updateParticles();
+  requestAnimationFrame(drawAR);
+}
+</script>
+</body>
+</html>
